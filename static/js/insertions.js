@@ -451,11 +451,17 @@ async function submitInsert(file, line, textLines, group) {
 // 違う (415=そもそも編集不可、422=文字を変えれば通る可能性がある) ので分ける。
 async function _insertErrorMessage(r) {
   if (!r) return '挿入に失敗しました (通信エラー)';
+  let body = null;
+  try { body = await r.json(); } catch { /* ignore */ }
+  // 文の途中（複数行の呼び出しの引数の間など）。サーバは構文の終わる行を返す
+  if (body?.statement_ends_at) {
+    const why = { 'open parenthesis': '括弧が閉じていません', 'block comment': 'コメントの途中です', 'line continuation': '\\ で次の行へ続いています' }[body.reason] || '文の途中です';
+    return `ここは文の途中です（${why}）。L${body.statement_ends_at} の後に挿入してください`;
+  }
   if (r.status === 415) return 'このファイルのエンコーディングには挿入できません';
   if (r.status === 422) return 'ファイルのエンコーディングで表現できない文字が含まれています';
   if (r.status === 403) return '書き込みが無効か、対象がルート外です';
-  let msg = '';
-  try { msg = (await r.json())?.error || ''; } catch { /* ignore */ }
+  const msg = body?.error || '';
   return `挿入に失敗しました (${r.status}${msg ? ': ' + msg : ''})`;
 }
 

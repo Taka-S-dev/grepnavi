@@ -168,6 +168,32 @@ func patchErrStatus(w http.ResponseWriter, err error) {
 	}
 }
 
+// rejectMidStatement は line 行目の直後が文の途中（複数行の呼び出しの引数の間、
+// ブロックコメントの中、\ で続くマクロの途中）なら 422 を返して true を返す。
+// 応答には構文が終わる行を載せ、呼び出し側はそこへ入れ直せる。黙って位置を
+// ずらさないのは、エージェントが「N 行目に入れた」と思っている場所と実体が
+// 食い違うと、後の読み直しで混乱するため（挿入ダイアログが行ずれを知らせる
+// のと同じ方針）。
+func rejectMidStatement(w http.ResponseWriter, pf *patch.File, line int) bool {
+	src := make([]string, pf.LineCount())
+	for i := range src {
+		src[i], _ = pf.LineUTF8(i + 1)
+	}
+	endsAt, reason := search.StatementEnd(src, line)
+	if reason == "" {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error": fmt.Sprintf("line %d is inside a statement that continues to line %d (%s); insert after line %d instead",
+			line, endsAt, reason, endsAt),
+		"statement_ends_at": endsAt,
+		"reason":            reason,
+	})
+	return true
+}
+
 // normalizeGroup はグループ名を正規化して妥当性を検証する (挿入・囲み・付け替えで共通)。
 // 改行はグラフ JSON 上は表現できても UI の1行チップ表示を壊すので弾く。
 func normalizeGroup(g string) (string, bool) {
@@ -275,6 +301,9 @@ func (h *Handler) handleInsertions(w http.ResponseWriter, r *http.Request) {
 	pf, err := patch.Load(abs)
 	if err != nil {
 		patchErrStatus(w, err)
+		return
+	}
+	if rejectMidStatement(w, pf, req.Line) {
 		return
 	}
 	if err := pf.InsertAfter(req.Line, lines); err != nil {

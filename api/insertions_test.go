@@ -1533,3 +1533,42 @@ func TestRecordOnlyRejectedWhenLineIntact(t *testing.T) {
 		t.Errorf("record disappeared despite refusal: %+v", g.Insertions)
 	}
 }
+
+// 複数行に割った呼び出しの途中には挿入できない。422 で構文の終わる行を返し、
+// ファイルも記録も変えない。終わりの行の直後なら通る。
+func TestInsertRejectsMidStatement(t *testing.T) {
+	h, dir := newInsertionsTestHandler(t)
+	src := filepath.Join(dir, "a.c")
+	body := "r = f(a,\n      b,\n      c);\nnext();\n"
+	os.WriteFile(src, []byte(body), 0o644)
+	os.Chtimes(src, time.Unix(1000, 0), time.Unix(1000, 0))
+
+	rec := doInsertionsReq(h, "POST", "/api/insertions", `{"file":"`+jsonPath(src)+`","line":1,"lines":["printf(\"x\");"]}`)
+	if rec.Code != 422 {
+		t.Fatalf("status = %d, body = %s, want 422", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Error  string `json:"error"`
+		EndsAt int    `json:"statement_ends_at"`
+		Reason string `json:"reason"`
+	}
+	decodeJSON(t, rec, &resp)
+	if resp.EndsAt != 3 || resp.Reason != "open parenthesis" || !strings.Contains(resp.Error, "line 3") {
+		t.Errorf("unexpected rejection: %+v", resp)
+	}
+	if got, _ := os.ReadFile(src); string(got) != body {
+		t.Errorf("file was modified despite rejected input: %q", got)
+	}
+	if g := h.store.GetGraphResponse(); len(g.Insertions) != 0 {
+		t.Errorf("insertion recorded despite rejected input: %+v", g.Insertions)
+	}
+
+	rec = doInsertionsReq(h, "POST", "/api/insertions", `{"file":"`+jsonPath(src)+`","line":3,"lines":["printf(\"x\");"]}`)
+	if rec.Code != 200 {
+		t.Fatalf("after the statement: status = %d, body = %s, want 200", rec.Code, rec.Body.String())
+	}
+	got, _ := os.ReadFile(src)
+	if string(got) != "r = f(a,\n      b,\n      c);\nprintf(\"x\");\nnext();\n" {
+		t.Errorf("inserted at the wrong place: %q", got)
+	}
+}

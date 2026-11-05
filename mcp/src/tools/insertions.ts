@@ -30,7 +30,8 @@ export const definitions: ToolDef[] = [
     description:
       "Insert printf-style debug lines into the source, and record where they went. **WRITES TO THE USER'S FILES.** Disabled unless grepnavi was started with `-mcp-insert`; without it this returns 403 and you should tell the user the flag rather than retrying.\n\n" +
       "**Read the surrounding code first** (grepnavi_func_body or grepnavi_read_file). You cannot compile or run what you write: a `%s` pointed at a non-string crashes the target, and a line added to a hot path can change timing enough to hide the very bug being chased. The response echoes the lines as written plus their new line numbers — check them.\n\n" +
-      "Only whole lines are added; no existing line is ever modified. Write them already indented to match the insertion point.\n\n" +
+      "Only whole lines are added; no existing line is ever modified. Write them already indented to match the insertion point. " +
+      "A `line` in the middle of a statement (between the arguments of a call split over several lines, inside a block comment, or inside a `\\`-continued macro) is refused with HTTP 422: the message names the line the statement ends at; insert after that line.\n\n" +
       "`group` is **required** and is the unit that removes everything you planted — use one group per hypothesis (`path-A`) and keep using it. Templates may contain `{tag}` (replaced with the record id, e.g. `GN9`) and `{group}`; print at least `{tag}` so the output can be traced back with grepnavi_list_insertions.\n\n" +
       "Caps: 20 lines per call, 100 outstanding agent-inserted lines. **Rebuilding and running is the user's job** — say what you added and ask them to run it.",
     inputSchema: {
