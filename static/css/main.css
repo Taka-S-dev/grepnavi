@@ -659,6 +659,7 @@ body.insmove-active .monaco-editor,body.insmove-active .monaco-editor .view-line
 .tree-tab.active{background:#1e1e1e;color:#fff;border-bottom:2px solid #007acc}
 .tree-tab.drag-target{background:#264f78;color:#fff;outline:2px dashed #6bb6ff;outline-offset:-2px}
 .tree-tab-name{overflow:hidden;text-overflow:ellipsis;flex:1}
+.tree-tab-new{background:#007acc;color:#fff;border-radius:7px;font-size:9px;line-height:13px;padding:0 4px;flex-shrink:0}
 .tree-tab-del{color:#555;font-size:10px;line-height:1;padding:0 2px;border-radius:2px;flex-shrink:0}
 .tree-tab-del:hover{color:#f88;background:#333}
 .tree-tab input.tree-tab-edit{background:#333;border:1px solid #007acc;color:#fff;font-size:11px;padding:0 3px;width:80px;outline:none;font-family:inherit}

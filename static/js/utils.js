@@ -503,7 +503,27 @@ function layerGraph(edges, opts) {
   return { cols: packed, col, back: [...back].map(k => k.split('\u0000')) };
 }
 
-if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation };
+// treeTabBadges は、見ていないタブに増えたノードの数を出す。seen はタブごとの
+// 「最後に見たときの件数」で、見ているタブは毎回更新し、他のタブは開くまで据え置く。
+// seen が null（初回）は印を出さず、いまの件数を覚えるだけ。初回以降に現れた
+// タブは 0 件から数える（MCP が新しく作ったタブの中身がそのまま印になる）。
+function treeTabBadges(seen, trees, activeId) {
+  const next = {};
+  const badges = {};
+  (trees || []).forEach((t) => {
+    const n = t.node_count || 0;
+    if (!seen || t.id === activeId) {
+      next[t.id] = n;
+      return;
+    }
+    const base = Object.prototype.hasOwnProperty.call(seen, t.id) ? seen[t.id] : 0;
+    next[t.id] = base;
+    if (n > base) badges[t.id] = n - base;
+  });
+  return { badges, seen: next };
+}
+
+if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation, treeTabBadges };
 
 function extractSym(text) {
   const m = text.match(/\b([a-zA-Z_][a-zA-Z0-9_]{2,})\b/);

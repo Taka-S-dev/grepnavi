@@ -126,11 +126,14 @@ async function editGraphDesc() {
 }
 
 // ===== TREE TABS =====
+let _treeTabSeen = null;
 function renderTreeTabs() {
   const list = id("tree-tab-list");
   if (!list) return;
   const trees = graph.trees || [];
   const activeId = graph.active_tree_id || graph.id;
+  const marks = treeTabBadges(_treeTabSeen, trees, activeId);
+  _treeTabSeen = marks.seen;
   list.innerHTML = "";
   trees.forEach((t) => {
     const tab = document.createElement("div");
@@ -140,8 +143,18 @@ function renderTreeTabs() {
     const nameSpan = document.createElement("span");
     nameSpan.className = "tree-tab-name";
     nameSpan.textContent = t.name;
-    nameSpan.title = t.name;
+    nameSpan.title = t.node_count != null ? `${t.name}（ノード ${t.node_count} 件）` : t.name;
     tab.appendChild(nameSpan);
+
+    // 見ていない間に増えた分。MCP は別のタブへノードを置けるので、これが無いと
+    // 「追加したと言うのに画面に出ない」になる。開くと消える
+    if (marks.badges[t.id]) {
+      const mark = document.createElement("span");
+      mark.className = "tree-tab-new";
+      mark.textContent = "+" + marks.badges[t.id];
+      mark.title = `見ていない間に ${marks.badges[t.id]} 件増えた`;
+      tab.appendChild(mark);
+    }
 
     // 右クリックでリネーム
     tab.oncontextmenu = (e) => {

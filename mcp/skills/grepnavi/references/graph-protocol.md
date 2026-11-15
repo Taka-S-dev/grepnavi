@@ -86,7 +86,8 @@ tab before adding to it. `grepnavi_graph_rename_tree` renames one.
   nothing in the active tab shares a file with what you are about to add.
 - Name it after the question being answered ("why the handshake stalls"), not after a function.
 - A `parent_id` must be in the same tab; the server refuses otherwise (HTTP 400).
-- Say which tab you used; the user may be looking at another one.
+- Nodes added to a tab the user is not looking at appear as a "+N" mark on that tab. Say which tab
+  you used.
 
 ## Line and range memos
 

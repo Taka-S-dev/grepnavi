@@ -279,7 +279,7 @@ main.go の line 1 を「Claude 経由テスト」のラベルでルートノー
 - **definition の sanity check pattern**: definition は稀に無関係な hit (gtags miss → ripgrep fallback がコメントを拾う等) を返すことがある。直後に `grepnavi_callees(word=...)` を呼ぶと bridge が `caller` を echo back する → そこで定義 pick と照合できる。一致しなければ `file` や `dir` で絞って再 query
 - **path は definition / callers / callees が返した絶対パスをそのまま使う**。手で組んだ相対パスは nested checkout (`linux/linux/fs/...` のような構成) で root と二重に join され、誤った場所に解決される
 - AI には先に `grepnavi_root` + `grepnavi_graph_list` を呼ばせて**現在のルートと既存ノードを把握**させると、パス指定ミスや重複追加が減る
-- 追加先のタブは `tree` で**名指し**できる（無ければ作られ、人が見ているタブは切り替わらない）。指定しなければアクティブなタブ
+- 追加先のタブは `tree` で**名指し**できる（無ければ作られ、人が見ているタブは切り替わらない）。指定しなければアクティブなタブ。見ていないタブにノードが入ると、そのタブに「+N」の印が出る
 - AI が大量にノードを追加してきたら、grepnavi UI 側で**折り畳み**を活用して整理
 - ノードに `tags` / `badge_color` を付けると後でグルーピング・色分けがしやすい (調査ツリーと行解説を混ぜたときの仕分けに有効)
 - **サブツリー丸ごと作る時は `grepnavi_graph_add_nodes`** で 1 call にまとめる。`client_id` で親子関係を表現して、bridge に topo-sort を任せる
