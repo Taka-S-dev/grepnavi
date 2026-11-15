@@ -75,6 +75,19 @@ rejects cycles, `client_id` collisions, and unknown parents up front.
   delete-and-re-add cycles.
 - A POST failure aborts and returns partial results — check what actually landed before retrying.
 
+## Tabs
+
+The graph has tabs (trees). `grepnavi_graph_add_node` / `add_nodes` take `tree`, a tab name: the
+node goes to that tab, the tab is created if missing, and the user's active tab is never switched.
+`grepnavi_graph_list` returns `tabs` (name, node count, active) and accepts `tree` to read another
+tab before adding to it. `grepnavi_graph_rename_tree` renames one.
+
+- Default to the active tab. Open a new one only when the user says the topic is separate, or when
+  nothing in the active tab shares a file with what you are about to add.
+- Name it after the question being answered ("why the handshake stalls"), not after a function.
+- A `parent_id` must be in the same tab; the server refuses otherwise (HTTP 400).
+- Say which tab you used; the user may be looking at another one.
+
 ## Line and range memos
 
 Separate from graph nodes; they render in the editor margin. Use them for annotations too

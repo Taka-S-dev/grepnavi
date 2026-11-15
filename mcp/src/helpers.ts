@@ -1,7 +1,7 @@
 import { annotateMemo, likelyTrivial, inCallerSubtree } from "./client.js";
 import { recordRead, verifyMemo, hasVerifiedTag, wasRead } from "./readlog.js";
 import type { MemoAnchor, VerifyResult } from "./readlog.js";
-import type { DefHit, GrepnaviClient, MemoCategory, RawCallee } from "./client.js";
+import type { DefHit, GrepnaviClient, MemoCategory, RawCallee, TreeInfo } from "./client.js";
 import { client } from "./shared.js";
 import type { BatchNodeInput, CallerTreeNode } from "./shared.js";
 
@@ -277,10 +277,24 @@ export function topoSortBatch(nodes: BatchNodeInput[]): BatchNodeInput[] {
   return sorted;
 }
 
-export async function addNodesBatch(nodes: BatchNodeInput[]): Promise<{
+// タブは名前で指す。名前が無ければ id として探す。大文字小文字だけ違う名前は
+// 同じタブ（サーバ側の照合と同じ規則）。
+export function resolveTreeId(trees: Array<{ id: string; name: string }>, nameOrId: string): string | undefined {
+  const exact = trees.find((t) => t.name === nameOrId);
+  if (exact) return exact.id;
+  const fold = trees.find((t) => t.name.toLowerCase() === nameOrId.toLowerCase());
+  if (fold) return fold.id;
+  return trees.find((t) => t.id === nameOrId)?.id;
+}
+
+export async function addNodesBatch(
+  nodes: BatchNodeInput[],
+  tree?: string,
+): Promise<{
   total: number;
   succeeded: number;
   failed: number;
+  tree?: TreeInfo;
   results: Array<{
     client_id: string;
     node_id?: string;
@@ -303,9 +317,16 @@ export async function addNodesBatch(nodes: BatchNodeInput[]): Promise<{
     seen.add(n.client_id);
   }
 
-  // 既存 graph と client_id の衝突 / 未知の parent_client_id チェック
-  const existingGraph = await client.graph();
-  const existingIds = new Set(Object.keys(existingGraph.nodes));
+  // 既存 graph と client_id の衝突 / 未知の parent_client_id チェック。
+  // 別のタブへ足すときはそのタブと照合する。タブがまだ無ければ空とみなす
+  // （最初のノードの POST で作られる）。
+  const existingGraph = tree
+    ? await client.graph(tree).catch((e) => {
+        if (String(e).includes("HTTP 404")) return null;
+        throw e;
+      })
+    : await client.graph();
+  const existingIds = new Set(Object.keys(existingGraph?.nodes ?? {}));
   for (const n of nodes) {
     if (existingIds.has(n.client_id)) {
       throw new Error(
@@ -332,6 +353,7 @@ export async function addNodesBatch(nodes: BatchNodeInput[]): Promise<{
     error?: string;
     verification?: { downgraded: true; reason: string };
   }> = [];
+  let treeInfo: TreeInfo | undefined;
   for (const n of sorted) {
     try {
       const effectiveLabel = n.label || (n.word ? `${n.word}:${n.line}` : undefined);
@@ -350,7 +372,9 @@ export async function addNodesBatch(nodes: BatchNodeInput[]): Promise<{
         parent_id: n.parent_client_id ?? "",
         edge_label: n.edge_label,
         client_node_id: n.client_id,
+        tree,
       });
+      treeInfo ??= r.tree;
       results.push({ client_id: n.client_id, node_id: r.node.id, label: r.node.label, ...verificationField(v) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -365,6 +389,7 @@ export async function addNodesBatch(nodes: BatchNodeInput[]): Promise<{
     total: nodes.length,
     succeeded,
     failed: results.length - succeeded,
+    ...(treeInfo ? { tree: treeInfo } : {}),
     results,
   };
 }

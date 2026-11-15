@@ -2,6 +2,7 @@ package graph
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -310,7 +311,7 @@ func (s *Store) treeMetas() []TreeMeta {
 	metas := make([]TreeMeta, 0, len(s.pf.Trees))
 	for _, t := range s.pf.Trees {
 		if t != nil {
-			metas = append(metas, TreeMeta{ID: t.ID, Name: t.Name})
+			metas = append(metas, TreeMeta{ID: t.ID, Name: t.Name, NodeCount: len(t.Nodes)})
 		}
 	}
 	return metas
@@ -419,6 +420,18 @@ func (s *Store) ReorderRoot(order []string) error {
 }
 
 // GetGraphResponse はアクティブツリーの GraphResponse を返す。
+// GetTreeResponse は name のツリーをアクティブを変えずに返す。MCP が active でない
+// タブの中身を見るため（重複追加の確認や parent_id の選定）。
+func (s *Store) GetTreeResponse(name string) (*GraphResponse, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	t := s.treeByName(name)
+	if t == nil {
+		return nil, false
+	}
+	return s.buildResponse(t), true
+}
+
 func (s *Store) GetGraphResponse() *GraphResponse {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -460,6 +473,16 @@ type Digest struct {
 	// RootsTotal は Roots を打ち切ったときだけ入る起点の総数。
 	// 値があること自体が「これで全部ではない」の合図になる。
 	RootsTotal int `json:"roots_total,omitempty"`
+	// Tabs はタブが 2 つ以上あるときだけ入る。別の話題のタブへ足すか、いまの
+	// タブに足すかを、全ノードを取らずに決められるようにする。
+	Tabs []TabDigest `json:"tabs,omitempty"`
+}
+
+// TabDigest はタブ 1 つの要約。
+type TabDigest struct {
+	Name   string `json:"name"`
+	Nodes  int    `json:"nodes"`
+	Active bool   `json:"active,omitempty"`
 }
 
 // 未確認を表すタグ。client 側で自動付与されるものと同じ集合。
@@ -517,6 +540,11 @@ func (s *Store) GetDigest(root string) Digest {
 		}
 		if isOutsideRoot(n.Match.File, root) {
 			d.OutsideRoot++
+		}
+	}
+	if len(s.pf.Trees) > 1 {
+		for _, tr := range s.pf.Trees {
+			d.Tabs = append(d.Tabs, TabDigest{Name: tr.Name, Nodes: len(tr.Nodes), Active: tr.ID == t.ID})
 		}
 	}
 	// 起点は RootOrder の順（map の反復順はランダムなので、これがないと
@@ -612,6 +640,65 @@ func (s *Store) SwitchTree(id string) (*GraphResponse, error) {
 		}
 	}
 	return nil, fmt.Errorf("tree %s not found", id)
+}
+
+// EnsureTree は name のツリーを返し、無ければ作る。アクティブは変えない。
+// MCP が「いまの話題と違う」ノードを別のタブへ入れるときの入口で、人が見ている
+// タブを AI の都合で切り替えないために、作成と切り替えを分けている。
+func (s *Store) EnsureTree(name string) (meta TreeMeta, created bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.treeByName(name); t != nil {
+		return TreeMeta{ID: t.ID, Name: t.Name, NodeCount: len(t.Nodes)}, false, nil
+	}
+	t := NewTree(name)
+	s.pf.Trees = append(s.pf.Trees, t)
+	return TreeMeta{ID: t.ID, Name: t.Name}, true, s.save()
+}
+
+// treeByName は名前が一致するツリー。大文字小文字だけ違う名前は同じタブとみなす
+// （AI が "TLS handshake" と "tls handshake" を別のタブに割らないように）。
+func (s *Store) treeByName(name string) *Tree {
+	for _, t := range s.pf.Trees {
+		if t.Name == name {
+			return t
+		}
+	}
+	for _, t := range s.pf.Trees {
+		if strings.EqualFold(t.Name, name) {
+			return t
+		}
+	}
+	return nil
+}
+
+func (s *Store) treeByID(id string) *Tree {
+	if id == "" {
+		return s.activeTree()
+	}
+	for _, t := range s.pf.Trees {
+		if t.ID == id {
+			return t
+		}
+	}
+	return nil
+}
+
+// treeOfNode は id のノードを持つツリー。アクティブを先に見る: 同じ検索結果を
+// 2 つのタブにピンすると同じ ID が両方にあり、人が触っているのは見えている方。
+// MCP は active でないタブにもノードを置くので、active だけ見ると「追加は
+// できたのにメモが付かない」になる。
+func (s *Store) treeOfNode(id string) *Tree {
+	t := s.activeTree()
+	if _, ok := t.Nodes[id]; ok {
+		return t
+	}
+	for _, o := range s.pf.Trees {
+		if _, ok := o.Nodes[id]; ok {
+			return o
+		}
+	}
+	return nil
 }
 
 func (s *Store) RenameTree(id, name string) error {
@@ -749,9 +836,17 @@ func (s *Store) ResetInMemory(rootDir string) *GraphResponse {
 // ===== ノード操作 =====
 
 func (s *Store) AddNode(n *Node) (*Node, error) {
+	return s.AddNodeIn("", n)
+}
+
+// AddNodeIn は treeID のツリーへ足す（"" はアクティブ）。
+func (s *Store) AddNodeIn(treeID string, n *Node) (*Node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.activeTree()
+	t := s.treeByID(treeID)
+	if t == nil {
+		return nil, fmt.Errorf("tree %s not found", treeID)
+	}
 	if existing, ok := t.Nodes[n.ID]; ok {
 		return existing, nil
 	}
@@ -772,11 +867,11 @@ func (s *Store) AddNode(n *Node) (*Node, error) {
 func (s *Store) UpdateNode(id string, fn func(*Node)) (*Node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.activeTree()
-	n, ok := t.Nodes[id]
-	if !ok {
+	t := s.treeOfNode(id)
+	if t == nil {
 		return nil, fmt.Errorf("node %s not found", id)
 	}
+	n := t.Nodes[id]
 	fn(n)
 	t.UpdatedAt = time.Now()
 	return n, s.save()
@@ -810,8 +905,8 @@ func (s *Store) ClearAllDefs() error {
 func (s *Store) DeleteNode(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.activeTree()
-	if _, ok := t.Nodes[id]; !ok {
+	t := s.treeOfNode(id)
+	if t == nil {
 		return fmt.Errorf("node %s not found", id)
 	}
 	// ノード削除を Ctrl+Z / /api/graph/undo で巻き戻せるようにする。
@@ -835,9 +930,25 @@ func (s *Store) DeleteNode(id string) error {
 // ===== エッジ操作 =====
 
 func (s *Store) AddEdge(e *Edge) (*Edge, error) {
+	return s.AddEdgeIn("", e)
+}
+
+// ErrParentNotFound は親に指定したノードがそのツリーに無いとき。別のタブの
+// ノードを親にしようとした MCP の呼び出しがここに来る。
+var ErrParentNotFound = errors.New("parent node not found in tree")
+
+// AddEdgeIn は treeID のツリーに辺を足す（"" はアクティブ）。親が無い辺は
+// 足さない: 親が別のタブにあると、見えないところにぶら下がりだけが残る。
+func (s *Store) AddEdgeIn(treeID string, e *Edge) (*Edge, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.activeTree()
+	t := s.treeByID(treeID)
+	if t == nil {
+		return nil, fmt.Errorf("tree %s not found", treeID)
+	}
+	if _, ok := t.Nodes[e.From]; !ok {
+		return nil, fmt.Errorf("%w: %s", ErrParentNotFound, e.From)
+	}
 	for _, existing := range t.Edges {
 		if existing.From == e.From && existing.To == e.To && existing.Label == e.Label {
 			return existing, nil
@@ -882,11 +993,11 @@ func (s *Store) DeleteEdge(from, to string) error {
 func (s *Store) Reparent(nodeID, newParentID, edgeLabel string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.activeTree()
-	s.pushUndo(t)
-	if _, ok := t.Nodes[nodeID]; !ok {
+	t := s.treeOfNode(nodeID)
+	if t == nil {
 		return fmt.Errorf("node %s not found", nodeID)
 	}
+	s.pushUndo(t)
 	if newParentID != "" {
 		if _, ok := t.Nodes[newParentID]; !ok {
 			return fmt.Errorf("parent %s not found", newParentID)

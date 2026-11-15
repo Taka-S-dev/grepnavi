@@ -42,18 +42,19 @@ flowchart TD
 | `grepnavi_callers` | 関数を呼んでいる箇所一覧 (call tree を上に辿る、`depth` で再帰) |
 | `grepnavi_callees` | 関数内から呼ばれている識別子一覧 + 各定義解決。関数ポインタ経由 (`s->method->ssl_read(`) は `indirect_calls` に分けて返し、メンバ名で定義を引かない (call_line, kind, engine, **`confidence`** (high/medium/low — low は silent failure 警告), likely_macro / likely_non_callable, self 自動除外、`depth` で再帰)。**`exclude_macros` / `exclude_non_callable` はデフォルト true** (ノイズ除去)。`excluded.macros` / `excluded.non_callable` は**名前リスト** で返す → 再 query 無しで「捨てたもの」を確認可能。definitions は path proximity で **top 1** のみ surface、`definitions_total` で件数通知 |
 | `grepnavi_list_insertions` | **記録済みデバッグ行の一覧**（読み取りのみ）。`source` が `mcp` なら AI が撒いた行、空なら人が GUI で入れた行。`id` はソースに焼き込まれた `{tag}` そのものなので、実機やプログラムが吐いた `[GN9]` から file:line と行の中身を引ける (`tag: "GN9"`)。`group` / `file` で絞り込み。**出力に出なかった = その経路を通らなかった**の判断は `enabled: true` かつバイナリが挿入後にビルドされている場合にのみ成立する |
-| `grepnavi_graph_list` | 既存ノード一覧 (id / label / file:line / memo / children) |
+| `grepnavi_graph_list` | 既存ノード一覧 (id / label / file:line / memo / children)。応答の `tabs` にタブ一覧、`tree` でアクティブでないタブの中身を見る |
 
 ### グラフ編集系 (write)
 
 | ツール | 役割 |
 |---|---|
-| `grepnavi_graph_add_node` | file:line をノードとして追加 (`memo` / `tags` / `badge_*` / `client_node_id` 同時指定可) |
-| `grepnavi_graph_add_nodes` | **複数ノードを 1 call でバッチ追加**。`client_id` / `parent_client_id` で内部参照、bridge が topo-sort して親 → 子の順に POST。サブツリー丸ごとを 1 ショットで建てたい時に |
+| `grepnavi_graph_add_node` | file:line をノードとして追加 (`memo` / `tags` / `badge_*` / `client_node_id` 同時指定可)。`tree` でタブを名指しすると、そのタブへ入る（無ければ作る。人が見ているタブは切り替えない） |
+| `grepnavi_graph_add_nodes` | **複数ノードを 1 call でバッチ追加**。`client_id` / `parent_client_id` で内部参照、bridge が topo-sort して親 → 子の順に POST。サブツリー丸ごとを 1 ショットで建てたい時に。`tree` で束ごとタブを名指しできる |
 | `grepnavi_graph_set_memo` | 既存ノードの memo だけ差し替え |
 | `grepnavi_graph_update_node` | label / memo / badge / line を任意組み合わせで更新 |
 | `grepnavi_graph_delete_node` | ノード削除 (pin ミスの取り消し) |
 | `grepnavi_graph_move_node` | 親付け替え (親 ID 空文字 = root 昇格) |
+| `grepnavi_graph_rename_tree` | タブの改名 (`tree` は現在の名前か id) |
 
 ### デバッグ行系 (write — `-mcp-insert` が必要)
 
@@ -278,7 +279,7 @@ main.go の line 1 を「Claude 経由テスト」のラベルでルートノー
 - **definition の sanity check pattern**: definition は稀に無関係な hit (gtags miss → ripgrep fallback がコメントを拾う等) を返すことがある。直後に `grepnavi_callees(word=...)` を呼ぶと bridge が `caller` を echo back する → そこで定義 pick と照合できる。一致しなければ `file` や `dir` で絞って再 query
 - **path は definition / callers / callees が返した絶対パスをそのまま使う**。手で組んだ相対パスは nested checkout (`linux/linux/fs/...` のような構成) で root と二重に join され、誤った場所に解決される
 - AI には先に `grepnavi_root` + `grepnavi_graph_list` を呼ばせて**現在のルートと既存ノードを把握**させると、パス指定ミスや重複追加が減る
-- 追加先のツリーは grepnavi 側で**事前に切り替えておく** (AI は active tree しか触れない)
+- 追加先のタブは `tree` で**名指し**できる（無ければ作られ、人が見ているタブは切り替わらない）。指定しなければアクティブなタブ
 - AI が大量にノードを追加してきたら、grepnavi UI 側で**折り畳み**を活用して整理
 - ノードに `tags` / `badge_color` を付けると後でグルーピング・色分けがしやすい (調査ツリーと行解説を混ぜたときの仕分けに有効)
 - **サブツリー丸ごと作る時は `grepnavi_graph_add_nodes`** で 1 call にまとめる。`client_id` で親子関係を表現して、bridge に topo-sort を任せる

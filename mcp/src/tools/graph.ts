@@ -1,6 +1,6 @@
 import { client, ok } from "../shared.js";
 import type { BatchNodeInput, ToolDef, ToolHandler } from "../shared.js";
-import { addNodesBatch, memoAnchors, normalizeInputPath, verificationField } from "../helpers.js";
+import { addNodesBatch, memoAnchors, normalizeInputPath, resolveTreeId, verificationField } from "../helpers.js";
 import { hasVerifiedTag, verifyMemo } from "../readlog.js";
 import type { VerifyResult } from "../readlog.js";
 
@@ -23,13 +23,18 @@ export const definitions: ToolDef[] = [
     name: "grepnavi_graph_list",
     description:
       "List nodes in the active investigation graph (id, label, file, line, memo, tags, badge, children). Call before grepnavi_graph_add_node to dedup (compare file+line) and pick `parent_id`.\n\n" +
-      "Pass `compact: true` when you only need to see what is already there — it returns id, label, line, `has_memo` and a child count, dropping the file paths and memo bodies that dominate the response.",
+      "Pass `compact: true` when you only need to see what is already there — it returns id, label, line, `has_memo` and a child count, dropping the file paths and memo bodies that dominate the response.\n\n" +
+      "The response also carries `tabs` (every tab with its node count and which one is active). Pass `tree` (a tab name) to list another tab instead of the active one — do this before adding to it, so you dedup against the right tab.",
     inputSchema: {
       type: "object",
       properties: {
         compact: {
           type: "boolean",
           description: "Omit file paths and memo bodies; keep ids so nodes stay referenceable (default false).",
+        },
+        tree: {
+          type: "string",
+          description: "Tab name to list instead of the active tab. Does not switch the user's view.",
         },
       },
     },
@@ -41,7 +46,8 @@ export const definitions: ToolDef[] = [
       "- Pass `word` (the symbol name) so default label becomes `<word>:<line>` (much more readable than the `<basename>:<line>` fallback).\n" +
       "- Use absolute `file` from grepnavi_definition / callers / callees verbatim — don't hand-build relative paths.\n" +
       "- **Call-tree children: anchor at the CALLER's file + callee's `call_line`** (not the callee's definition). Activates grepnavi's call ↔ definition memo sync and keeps clicks in the parent's file.\n" +
-      "- Attach via `parent_id`; empty = root.\n" +
+      "- Attach via `parent_id`; empty = root. The parent must be in the same tab.\n" +
+      "- `tree`: the tab to add to, by name. Created if missing; the user's active tab is NOT switched. Default = the active tab. Use it only when the user says the topic is separate, or when nothing in the active tab shares a file with what you are adding — do not open a tab per function. Name it after the question (`why the handshake stalls`), not after a symbol.\n" +
       "- Strings must be UTF-8. If `text` may have been corrupted by your own file-read on non-UTF-8 source, omit it — grepnavi will fetch its own preview.\n" +
       "- **Before writing a substantive `memo`, actually READ the function** via grepnavi_func_body (or grepnavi_read_file). Function names lie — inferring purpose without reading the body produces plausible-but-wrong memos. The bridge **auto-prefixes `[未確認]`** to any memo that doesn't start with a verification tag. To mark a memo as actually verified, prefix it explicitly with `[verified]` or `[確認済]` AFTER reading the code. Recognized tags: `[verified]` / `[確認済]` / `[読了]` (read), `[unverified]` / `[推測]` / `[未確認]` / `[未読]` (not read).\n" +
       "- **`[verified]` is checked, not trusted.** The bridge remembers every range grepnavi_func_body / grepnavi_read_file returned in this session. If neither the anchor line nor `word`'s definition falls inside one, the tag is replaced with `[未確認]` and the response carries `verification.downgraded` with the reason. Pass `word` so a call-site anchor can be matched against the callee body you read.\n" +
@@ -87,6 +93,10 @@ export const definitions: ToolDef[] = [
           description:
             "Caller-supplied node id (8+ chars recommended). For retry-safe inserts or cross-referencing later. Same id = dedup (existing returned). Bridge generates random hex if omitted.",
         },
+        tree: {
+          type: "string",
+          description: "Tab name to add to. Omit for the active tab. Created if missing; never switches the user's view.",
+        },
       },
       required: ["file", "line"],
     },
@@ -98,7 +108,8 @@ export const definitions: ToolDef[] = [
       "Each node needs `client_id` (unique in batch). `parent_client_id` is: empty (root) | another batch `client_id` | existing server node id (from grepnavi_graph_list). All other per-node fields match grepnavi_graph_add_node.\n\n" +
       "**Always call grepnavi_callees FIRST** to get authoritative file/line/call_line. Building from your own guesses is the #1 cause of delete+re-add cycles.\n\n" +
       "**Call-tree children: anchor at caller's file + callee's `call_line`** (not the callee's definition).\n\n" +
-      "**Memo verification**: same rule as grepnavi_graph_add_node. Bridge auto-prefixes `[未確認]` to any memo without a verification tag, and downgrades a `[verified]` whose anchor (or `word`'s definition) was never returned by grepnavi_func_body / grepnavi_read_file in this session — see `verification` on each result. `edge_label` per node labels the edge from its parent.",
+      "**Memo verification**: same rule as grepnavi_graph_add_node. Bridge auto-prefixes `[未確認]` to any memo without a verification tag, and downgrades a `[verified]` whose anchor (or `word`'s definition) was never returned by grepnavi_func_body / grepnavi_read_file in this session — see `verification` on each result. `edge_label` per node labels the edge from its parent.\n\n" +
+      "`tree` (top level) sends the whole batch to that tab — created if missing, the user's active tab is not switched. Same rule as grepnavi_graph_add_node: only for a genuinely separate topic. Existing-server-node parents must then be in that tab.",
     inputSchema: {
       type: "object",
       properties: {
@@ -126,6 +137,10 @@ export const definitions: ToolDef[] = [
             },
             required: ["client_id", "file", "line"],
           },
+        },
+        tree: {
+          type: "string",
+          description: "Tab name for the whole batch. Omit for the active tab. Created if missing; never switches the user's view.",
         },
       },
       required: ["nodes"],
@@ -200,12 +215,25 @@ export const definitions: ToolDef[] = [
       required: ["node_id", "new_parent_id"],
     },
   },
+  {
+    name: "grepnavi_graph_rename_tree",
+    description:
+      "Rename an investigation tab. `tree` is its current name (or id, from grepnavi_graph_list `tabs`). Use it to give a tab you opened with `tree` a better name once the topic is clear, or when the user asks. Do not rename tabs the user named.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tree: { type: "string", description: "Current tab name (or id)." },
+        new_name: { type: "string", description: "New tab name. Short; name the question, not a symbol." },
+      },
+      required: ["tree", "new_name"],
+    },
+  },
 ];
 
 export const handlers: Record<string, ToolHandler> = {
   grepnavi_graph_list: async (args) => {
-    const a = (args ?? {}) as { compact?: boolean };
-    const g = await client.graph();
+    const a = (args ?? {}) as { compact?: boolean; tree?: string };
+    const g = await client.graph(a.tree);
     // compact: 「何が入っているか」の確認だけなら file とメモ本文は要らない。
     // 実測ではノードあたり file が 18%、label 13%、id 10% を占める。
     // id は参照に必要なので残す（短縮すると他ツールへ渡せなくなる）。
@@ -230,7 +258,14 @@ export const handlers: Record<string, ToolHandler> = {
             children: n.children,
           },
     );
-    return ok({ root_dir: g.root_dir, active_tree: g.name, nodes: summary });
+    const tabs = (g.trees ?? []).map((t) => ({ name: t.name, nodes: t.node_count, active: t.id === g.active_tree_id }));
+    return ok({
+      root_dir: g.root_dir,
+      tree: g.name,
+      active_tree: tabs.find((t) => t.active)?.name ?? g.name,
+      tabs,
+      nodes: summary,
+    });
   },
   grepnavi_graph_add_node: async (args) => {
     const a = args as {
@@ -246,6 +281,7 @@ export const handlers: Record<string, ToolHandler> = {
       word?: string;
       client_node_id?: string;
       edge_label?: string;
+      tree?: string;
     };
     // word が来てるのに label 空なら、シンボル名:line を default に使う
     // (grepnavi の自動 label は basename:line で tree 上の可読性が悪い)
@@ -267,13 +303,14 @@ export const handlers: Record<string, ToolHandler> = {
       tags: r.node.tags ?? [],
       badge_color: r.node.badge_color ?? "",
       badge_text: r.node.badge_text ?? "",
+      ...(r.tree ? { tree: r.tree } : {}),
       ...verificationField(v),
     });
   },
   grepnavi_graph_add_nodes: async (args) => {
-    const a = args as { nodes: BatchNodeInput[] };
+    const a = args as { nodes: BatchNodeInput[]; tree?: string };
     const normalized = a.nodes.map((n) => ({ ...n, file: normalizeInputPath(n.file) }));
-    return ok(await addNodesBatch(normalized));
+    return ok(await addNodesBatch(normalized, a.tree));
   },
   grepnavi_graph_set_memo: async (args) => {
     const a = args as { node_id: string; memo: string };
@@ -318,5 +355,20 @@ export const handlers: Record<string, ToolHandler> = {
     };
     await client.moveNode(a.node_id, a.new_parent_id, a.edge_label);
     return ok({ moved: a.node_id, new_parent_id: a.new_parent_id });
+  },
+  grepnavi_graph_rename_tree: async (args) => {
+    const a = args as { tree: string; new_name: string };
+    const name = (a.new_name ?? "").trim();
+    if (!name) throw new Error("new_name must not be empty");
+    const g = await client.graph();
+    const trees = g.trees ?? [];
+    const id = resolveTreeId(trees, a.tree);
+    if (!id) throw new Error(`tab '${a.tree}' not found; tabs: ${trees.map((t) => t.name).join(", ")}`);
+    const after = await client.renameTree(id, name);
+    return ok({
+      tree_id: id,
+      name,
+      tabs: (after.trees ?? []).map((t) => ({ name: t.name, nodes: t.node_count, active: t.id === after.active_tree_id })),
+    });
   },
 };

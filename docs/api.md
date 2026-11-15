@@ -34,9 +34,9 @@
 
 | パス | 説明 |
 |------|------|
-| `/api/graph` | アクティブツリーの取得（DELETE でクリア） |
+| `/api/graph` | アクティブツリーの取得（`?tree=名前` で別のタブを切り替えずに取得。DELETE でクリア） |
 | `/api/graph/clear` | ツリーのクリア |
-| `/api/graph/node` / `/api/graph/node/:id` | ノードの追加 / 更新・削除 |
+| `/api/graph/node` / `/api/graph/node/:id` | ノードの追加（`tree` でタブを名指し。無ければ作る）/ 更新・削除 |
 | `/api/graph/edge` / `/api/graph/edge/delete` | エッジの追加 / 削除 |
 | `/api/graph/reparent` / `/api/graph/rootorder` / `/api/graph/tree/move-node` | 階層・並び順・所属ツリーの変更 |
 | `/api/graph/expand` | ノードのシンボルを検索してヒットを子として追加 |

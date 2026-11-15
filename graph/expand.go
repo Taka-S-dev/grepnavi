@@ -22,6 +22,15 @@ type ExpandResult struct {
 // label が空文字の場合はデフォルトラベル（ファイル名:行番号）を使用する。
 // Store の外部から呼ばれる想定（ロックは AddNode/AddEdge に委譲）。
 func (s *Store) AddMatchAsNode(m *Match, parentID, edgeLabel, label string) (*Node, *Edge, error) {
+	return s.AddMatchAsNodeIn("", m, parentID, edgeLabel, label)
+}
+
+// AddMatchAsNodeIn は treeID のツリーへ足す（"" はアクティブ）。親はノードより先に
+// 確かめる: ノードを足した後に親で失敗すると、失敗応答なのにノードが残る。
+func (s *Store) AddMatchAsNodeIn(treeID string, m *Match, parentID, edgeLabel, label string) (*Node, *Edge, error) {
+	if parentID != "" && !s.nodeExistsIn(treeID, parentID) {
+		return nil, nil, fmt.Errorf("%w: %s", ErrParentNotFound, parentID)
+	}
 	if label == "" {
 		label = fmt.Sprintf("%s:%d", shortPath(m.File), m.Line)
 	}
@@ -33,7 +42,7 @@ func (s *Store) AddMatchAsNode(m *Match, parentID, edgeLabel, label string) (*No
 		Children: []string{},
 		Expanded: true,
 	}
-	added, err := s.AddNode(n)
+	added, err := s.AddNodeIn(treeID, n)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -48,11 +57,22 @@ func (s *Store) AddMatchAsNode(m *Match, parentID, edgeLabel, label string) (*No
 		To:    added.ID,
 		Label: edgeLabel,
 	}
-	addedEdge, err := s.AddEdge(e)
+	addedEdge, err := s.AddEdgeIn(treeID, e)
 	if err != nil {
 		return added, nil, err
 	}
 	return added, addedEdge, nil
+}
+
+func (s *Store) nodeExistsIn(treeID, nodeID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	t := s.treeByID(treeID)
+	if t == nil {
+		return false
+	}
+	_, ok := t.Nodes[nodeID]
+	return ok
 }
 
 func edgeID(from, to, label string) string {

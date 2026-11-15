@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -28,6 +29,17 @@ func (h *Handler) handleGraphClear(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleGraph(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		// ?tree=名前 で active でないタブを見る（切り替えない）。MCP が別のタブへ
+		// 足す前に、そこにあるノードを確かめるため。
+		if name := r.URL.Query().Get("tree"); name != "" {
+			resp, ok := h.store.GetTreeResponse(name)
+			if !ok {
+				jsonErr(w, "tree not found: "+name, http.StatusNotFound)
+				return
+			}
+			jsonOK(w, resp)
+			return
+		}
 		jsonOK(w, h.store.GetGraphResponse())
 	case http.MethodDelete:
 		if err := h.store.ClearActiveTree(); err != nil {
@@ -50,6 +62,9 @@ func (h *Handler) handleNode(w http.ResponseWriter, r *http.Request) {
 			ParentID  string      `json:"parent_id"`
 			EdgeLabel string      `json:"edge_label"`
 			Label     string      `json:"label"`
+			// Tree はタブの名前。指定するとそのタブへ足し（無ければ作り）、
+			// アクティブなタブは変えない。
+			Tree string `json:"tree"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			jsonErr(w, err.Error(), http.StatusBadRequest)
@@ -57,6 +72,17 @@ func (h *Handler) handleNode(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.EdgeLabel == "" {
 			req.EdgeLabel = "ref"
+		}
+		treeID := ""
+		var treeInfo map[string]interface{}
+		if name := strings.TrimSpace(req.Tree); name != "" {
+			meta, created, err := h.store.EnsureTree(name)
+			if err != nil {
+				jsonErr(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			treeID = meta.ID
+			treeInfo = map[string]interface{}{"id": meta.ID, "name": meta.Name, "created": created}
 		}
 		// ピンした行のテキストを控える。行がずれたことを後で検出する唯一の材料で、
 		// これが無いノードは「ずれているか判定できない」ままになる。
@@ -67,16 +93,24 @@ func (h *Handler) handleNode(w http.ResponseWriter, r *http.Request) {
 				req.Match.Text = t
 			}
 		}
-		node, edge, err := h.store.AddMatchAsNode(&req.Match, req.ParentID, req.EdgeLabel, req.Label)
+		node, edge, err := h.store.AddMatchAsNodeIn(treeID, &req.Match, req.ParentID, req.EdgeLabel, req.Label)
 		if err != nil {
-			jsonErr(w, err.Error(), http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			if errors.Is(err, graph.ErrParentNotFound) {
+				status = http.StatusBadRequest
+			}
+			jsonErr(w, err.Error(), status)
 			return
 		}
 		h.events.Publish("graph.node_added", map[string]interface{}{
 			"node_id":   node.ID,
 			"parent_id": req.ParentID,
 		})
-		jsonOK(w, map[string]interface{}{"node": node, "edge": edge})
+		out := map[string]interface{}{"node": node, "edge": edge}
+		if treeInfo != nil {
+			out["tree"] = treeInfo
+		}
+		jsonOK(w, out)
 	default:
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 	}

@@ -176,8 +176,9 @@ type ProjectFile struct {
 
 // TreeMeta はツリー一覧用の軽量メタデータ。
 type TreeMeta struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	NodeCount int    `json:"node_count"`
 }
 
 // GraphResponse はアクティブツリーの API レスポンス。

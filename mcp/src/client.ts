@@ -115,6 +115,13 @@ export interface RangeMemo {
   source?: MemoSource;
 }
 
+// TreeInfo はノードを足したタブ。created はその呼び出しで作られたか。
+export interface TreeInfo {
+  id: string;
+  name: string;
+  created: boolean;
+}
+
 export interface GraphResponse {
   id: string;
   name: string;
@@ -122,6 +129,8 @@ export interface GraphResponse {
   edges: Array<{ id: string; from: string; to: string; label: string }>;
   root_dir: string;
   root_order?: string[];
+  active_tree_id?: string;
+  trees?: Array<{ id: string; name: string; node_count: number }>;
   line_memos?: Record<string, string>;
   line_memo_categories?: Record<string, string>;
   line_memo_sources?: Record<string, string>;
@@ -546,8 +555,9 @@ export class GrepnaviClient {
     return data.map((c) => (typeof c === "string" ? { name: c, call_line: 0 } : (c as RawCallee)));
   }
 
-  async graph(): Promise<GraphResponse> {
-    const r = await this.req("/api/graph");
+  // tree を渡すと、そのタブの中身をアクティブを変えずに読む
+  async graph(tree?: string): Promise<GraphResponse> {
+    const r = await this.req("/api/graph" + (tree ? "?tree=" + encodeURIComponent(tree) : ""));
     return (await r.json()) as GraphResponse;
   }
 
@@ -593,7 +603,8 @@ export class GrepnaviClient {
     badge_color?: string;
     badge_text?: string;
     client_node_id?: string;
-  }): Promise<{ node: GraphNode; edge: unknown }> {
+    tree?: string;
+  }): Promise<{ node: GraphNode; edge: unknown; tree?: TreeInfo }> {
     // Match.ID が空だと Store.AddNode で全件同一 ID 扱いになるので、
     // 呼び出し元が client_node_id を渡してきた場合はそれを使い、無ければ生成する。
     // 同じ ID で 2 回呼ぶと server 側 AddNode は dedup して既存を返す (idempotent)。
@@ -613,13 +624,14 @@ export class GrepnaviClient {
       parent_id: args.parent_id ?? "",
       edge_label: args.edge_label ?? "ref",
       label: args.label ?? "",
+      tree: args.tree ?? "",
     };
     const r = await this.req("/api/graph/node", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const created = (await r.json()) as { node: GraphNode; edge: unknown };
+    const created = (await r.json()) as { node: GraphNode; edge: unknown; tree?: TreeInfo };
     // POST だけでは設定できないフィールド (memo / tags / badge) があれば PUT で追補。
     // 失敗しても node 自体は残るが、「失敗が分からないまま設定落ち」が一番見落としやすいので fail-fast。
     const followup: Parameters<GrepnaviClient["updateNode"]>[1] = {};
@@ -629,9 +641,18 @@ export class GrepnaviClient {
     if (args.badge_text) followup.badge_text = args.badge_text;
     if (Object.keys(followup).length > 0) {
       const updated = await this.updateNode(created.node.id, followup);
-      return { node: updated, edge: created.edge };
+      return { node: updated, edge: created.edge, tree: created.tree };
     }
     return created;
+  }
+
+  async renameTree(id: string, name: string): Promise<GraphResponse> {
+    const r = await this.req("/api/trees/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    return (await r.json()) as GraphResponse;
   }
 
   async updateNode(
