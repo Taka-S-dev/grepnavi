@@ -540,6 +540,9 @@ body.insmove-active .monaco-editor,body.insmove-active .monaco-editor .view-line
 .loose-func-hdr{display:flex;align-items:center;gap:8px;padding:1px 6px;font-size:11px}
 .loose-func-name{color:#dcdcaa;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .loose-func-name:hover{text-decoration:underline}
+.node-fn{color:#dcdcaa;opacity:.75;font-size:10px;white-space:nowrap;flex-shrink:0;cursor:pointer;margin-left:6px}
+.node-fn:hover{opacity:1;text-decoration:underline}
+.node-fn-return{color:#9cdcfe}
 .loose-func-pin{background:none;border:1px solid #3a3a3a;color:#777;font-size:10px;padding:0 6px;border-radius:3px;cursor:pointer;font-family:inherit;line-height:15px;flex-shrink:0;opacity:0}
 .loose-func-hdr:hover .loose-func-pin{opacity:1}
 .loose-func-pin:hover{border-color:#666;color:#ccc}

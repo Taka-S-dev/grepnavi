@@ -523,7 +523,31 @@ function treeTabBadges(seen, trees, activeId) {
   return { badges, seen: next };
 }
 
-if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation, treeTabBadges };
+// funcMarks は木の行（表示順）ごとに、どの関数の中かを書くかを決める。
+// rows は [{ depth, fn }]（fn は関数名、関数の外なら空）。戻り値は行ごとに
+// "enter"（新しく入った関数）/ "return"（同じ段で前に通った関数へ戻った）/ ""。
+//
+// 判定を兄弟の中ではなく表示順でするのは、迷うのが「深く潜った子孫を読んだ後、
+// 次の行がどの関数に戻ったのか」だから。同じ関数の兄弟は兄弟どうしでは
+// 変わらないので、兄弟だけを見ていると肝心の戻り先に何も出ない。
+// 戻り先を "enter" と同じ書き方にしないのは、2 回目の呼び出しに見えるため。
+function funcMarks(rows) {
+  const seen = []; // seen[d] = 段 d でいまの並びの中で通った関数
+  let prev = null;
+  return rows.map((r) => {
+    const d = r.depth || 0;
+    if (!prev || d > prev.depth || !seen[d]) seen[d] = new Set();
+    seen.length = d + 1;
+    const fn = r.fn || "";
+    let kind = "";
+    if (fn && (!prev || fn !== prev.fn)) kind = seen[d].has(fn) ? "return" : "enter";
+    if (fn) seen[d].add(fn);
+    prev = { depth: d, fn };
+    return kind;
+  });
+}
+
+if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation, treeTabBadges, funcMarks };
 
 function extractSym(text) {
   const m = text.match(/\b([a-zA-Z_][a-zA-Z0-9_]{2,})\b/);

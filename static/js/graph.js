@@ -774,6 +774,43 @@ function renderTree() {
   });
 
   if (looseGroups.length) el.appendChild(makeLooseMemoSection(looseGroups));
+  markNodeFuncs(el);
+}
+
+// ノードの関数。検索からピンしたノードは enclosing_function を持つが、
+// MCP やコールツリーから足したノードは持たないので、関数範囲から引く。
+function nodeFunc(node) {
+  const m = node?.match || {};
+  if (m.enclosing_function?.name) return { name: m.enclosing_function.name, line: m.enclosing_function.start_line };
+  const s = m.file && m.line ? enclosingSpan(m.file, m.line) : null;
+  return s ? { name: s.name, line: s.start_line } : null;
+}
+
+// 表示順で関数が変わった行と、潜った先から戻ってきた行に、その行の関数名を付ける。
+// 範囲が未取得のファイルは ensureFuncSpans が届いてから描き直す。
+function markNodeFuncs(el) {
+  const rows = [...el.querySelectorAll(".node-row")];
+  ensureFuncSpans(rows.map((r) => graph.nodes[r.dataset.id]?.match?.file || ""));
+  const fns = rows.map((r) => nodeFunc(graph.nodes[r.dataset.id]));
+  const kinds = funcMarks(rows.map((r, i) => ({ depth: +r.dataset.depth || 0, fn: fns[i]?.name || "" })));
+  rows.forEach((row, i) => {
+    if (!kinds[i]) return;
+    const f = fns[i];
+    const node = graph.nodes[row.dataset.id];
+    const chip = document.createElement("span");
+    chip.className = "node-fn" + (kinds[i] === "return" ? " node-fn-return" : "");
+    chip.textContent = (kinds[i] === "return" ? "↩ " : "") + f.name + "()";
+    chip.title = kinds[i] === "return"
+      ? `${f.name}() に戻った（クリックで関数の先頭へ）`
+      : `${f.name}() の中（クリックで関数の先頭へ）`;
+    chip.onclick = (e) => {
+      e.stopPropagation();
+      if (f.line > 0) openPeekPermanent(node.match.file, f.line);
+    };
+    const body = row.querySelector(".node-body") || row.children[2];
+    if (body && body.nextSibling) row.insertBefore(chip, body.nextSibling);
+    else row.appendChild(chip);
+  });
 }
 
 // ===== VIEW TOGGLE =====
@@ -2259,6 +2296,7 @@ function makeNodeEl(node, depth, visited = new Set(), parentDir, prevSiblingDir)
     + (selNode === node.id ? " sel" : "")
     + (isCollapsed ? " collapsed" : "");
   row.dataset.id = node.id;
+  row.dataset.depth = depth;
 
   const tog = document.createElement("div");
   tog.className = "tog" + (isCollapsed ? " collapsed" : "");
