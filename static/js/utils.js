@@ -547,7 +547,24 @@ function funcMarks(rows) {
   });
 }
 
-if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation, treeTabBadges, funcMarks };
+// ルート選択の「PC」の段（ドライブ一覧）を表す。実在のパスとは重ならない名前にしてある
+const FB_DRIVES = ":drives";
+
+// fbParentPath はルート選択で ↑ を押したときの行き先。Windows のドライブのルートからは
+// 「PC」の段へ上がる。"/" と「PC」の段からは上がれないので "" を返す。
+function fbParentPath(path) {
+  if (path === FB_DRIVES) return "";
+  const parts = (path || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (!parts.length) return "";
+  if (parts.length === 1 && /^[A-Za-z]:$/.test(parts[0])) return FB_DRIVES;
+  const up = parts.slice(0, -1).reduce((acc, p, i) => {
+    if (i === 0) return p.endsWith(":") ? p + "/" : "/" + p;
+    return acc.replace(/\/$/, "") + "/" + p;
+  }, "");
+  return up || "/";
+}
+
+if (typeof module !== "undefined") module.exports = { shortPath, labelFrom, foreignRootName, nodeDir, bandLabel, splitNodeLabel, previewLines, startsInsideBlockComment, cIdentRanges, adjacentDistinctBands, previewSide, tileRects, locationText, layerGraph, parseLocation, treeTabBadges, funcMarks, FB_DRIVES, fbParentPath };
 
 function extractSym(text) {
   const m = text.match(/\b([a-zA-Z_][a-zA-Z0-9_]{2,})\b/);

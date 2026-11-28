@@ -50,9 +50,25 @@ async function showFileBrowser(mode, dirCallback) {
 }
 
 function renderBreadcrumb(fullPath) {
-  const parts = fullPath.replace(/\\/g, '/').split('/').filter(Boolean);
   const bc = id('fb-breadcrumb');
   bc.innerHTML = '';
+  const pcSeg = (isCur) => {
+    const seg = document.createElement('span');
+    seg.className = 'fb-bc-seg' + (isCur ? ' fb-bc-cur' : '');
+    seg.textContent = 'PC';
+    seg.title = 'ドライブの一覧';
+    if(!isCur) seg.onclick = e => { e.stopPropagation(); fbNavigate(FB_DRIVES); };
+    bc.appendChild(seg);
+  };
+  if(fullPath === FB_DRIVES) { pcSeg(true); return; }
+  const parts = fullPath.replace(/\\/g, '/').split('/').filter(Boolean);
+  if(/^[A-Za-z]:$/.test(parts[0] || '')) {
+    pcSeg(false);
+    const sep = document.createElement('span');
+    sep.className = 'fb-bc-sep';
+    sep.textContent = '›';
+    bc.appendChild(sep);
+  }
   parts.forEach((part, i) => {
     const accumulated = i === 0
       ? (part.endsWith(':') ? part + '/' : '/' + part)
@@ -92,16 +108,25 @@ function _fbFileIcon(name) {
 }
 
 async function fbNavigate(dir, pushHistory = true, focusName = null) {
-  const ext = (_fbMode === 'open-file') ? '' : '.json';
-  const params = new URLSearchParams({ ext });
-  if(dir) params.set('path', dir);
-  if(['dir', 'open', 'save', 'open-file'].includes(_fbMode)) params.set('pick', '1');
-  const res = await fetch('/api/browse?' + params).catch(() => null);
-  if(!res || !res.ok) { st('ディレクトリを開けませんでした'); return; }
-  const data = await res.json();
+  const atDrives = dir === FB_DRIVES;
+  let data;
+  if(atDrives) {
+    const res = await fetch('/api/drives').catch(() => null);
+    if(!res || !res.ok) { st('ドライブの一覧を取れませんでした'); return; }
+    data = { path: FB_DRIVES, parent: '', dirs: (await res.json()).drives || [], files: [] };
+  } else {
+    const ext = (_fbMode === 'open-file') ? '' : '.json';
+    const params = new URLSearchParams({ ext });
+    if(dir) params.set('path', dir);
+    if(['dir', 'open', 'save', 'open-file'].includes(_fbMode)) params.set('pick', '1');
+    const res = await fetch('/api/browse?' + params).catch(() => null);
+    if(!res || !res.ok) { st('ディレクトリを開けませんでした'); return; }
+    data = await res.json();
+  }
 
   _fbCurrentPath = data.path;
-  if(_fbMode === 'open-file') {
+  id('fb-ok').disabled = atDrives;
+  if(_fbMode === 'open-file' && !atDrives) {
     try { localStorage.setItem('grepnavi-open-file-dir', data.path); } catch {}
   }
   if(pushHistory) {
@@ -110,16 +135,19 @@ async function fbNavigate(dir, pushHistory = true, focusName = null) {
     _fbNavIdx = _fbNavStack.length - 1;
   }
   renderBreadcrumb(data.path);
-  fbUpdateNavButtons(data.parent);
+  fbUpdateNavButtons(fbParentPath(data.path));
 
   const isDirMode = _fbMode === 'dir';
 
   const curDirEl = id('fb-current-dir');
   if(curDirEl) {
-    if(isDirMode) {
+    if(isDirMode && atDrives) {
+      curDirEl.textContent = 'ドライブを選んでください';
+      curDirEl.style.display = 'block';
+    } else if(isDirMode) {
       const name = data.path.replace(/\\/g, '/').split('/').filter(Boolean).pop() || data.path;
       curDirEl.innerHTML = `選択中: <span class="fb-current-name">${esc(name)}</span> <span style="color:#555;font-size:10px">${esc(data.path)}</span>`;
-      curDirEl.style.display = '';
+      curDirEl.style.display = 'block';
     } else {
       curDirEl.style.display = 'none';
     }
@@ -166,7 +194,8 @@ async function fbNavigate(dir, pushHistory = true, focusName = null) {
   // 実ディレクトリ・ファイル（キーボード対象）
   (data.dirs || []).forEach(name => {
     const row = mkRow('fb-dir', `<i class="codicon codicon-folder"></i><span>${esc(name)}</span>`);
-    addNavRow(row, null, () => fbNavigate(data.path + '/' + name), () => fbNavigate(data.path + '/' + name));
+    const to = atDrives ? name + '/' : data.path + '/' + name;
+    addNavRow(row, null, () => fbNavigate(to), () => fbNavigate(to));
   });
 
   if(_fbMode === 'open-file') {
@@ -241,6 +270,7 @@ async function fbNavigate(dir, pushHistory = true, focusName = null) {
 }
 
 async function fbOk() {
+  if(_fbCurrentPath === FB_DRIVES) return;
   if(_fbMode === 'dir') {
     const path = _fbCurrentPath;
     addDirHistory(path);
@@ -294,10 +324,7 @@ addEventListener('DOMContentLoaded', () => {
 
   function fbGoUp() {
     const parts  = (_fbCurrentPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
-    const parent = parts.slice(0, -1).reduce((acc, p, i) => {
-      if(i === 0) return p.endsWith(':') ? p + '/' : '/' + p;
-      return acc.replace(/\/$/, '') + '/' + p;
-    }, '');
+    const parent = fbParentPath(_fbCurrentPath);
     if(parent) { _fbGoingUp = true; fbNavigate(parent, true, parts[parts.length - 1] || null); }
   }
 
@@ -318,7 +345,7 @@ addEventListener('DOMContentLoaded', () => {
     id('fb-breadcrumb').style.display = 'none';
     id('fb-path-edit').style.display  = 'none';
     const inp = id('fb-path-input');
-    inp.value = _fbCurrentPath || '';
+    inp.value = _fbCurrentPath === FB_DRIVES ? '' : (_fbCurrentPath || '');
     inp.style.display = '';
     inp.focus();
     inp.select();

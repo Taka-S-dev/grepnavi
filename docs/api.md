@@ -83,6 +83,7 @@
 | `/api/projects` / `/api/projects/:id` | プロジェクトマネージャーの一覧・登録 / 削除 |
 | `/api/dirs` / `/api/files` | サブディレクトリ / ファイル一覧（Ctrl+P 用） |
 | `/api/browse` | ディレクトリ内容の一覧（ファイルブラウザ用、拡張子フィルタ付き） |
+| `/api/drives` | ドライブ文字の一覧（Windows のみ。ファイルブラウザの「PC」の段用、他の OS では空） |
 | `/api/pick-dir` | OS のフォルダ選択ダイアログを開く |
 | `/api/open` | 外部エディタでファイルを開く |
 | `/api/reveal` | エクスプローラでファイルを表示 |

@@ -108,6 +108,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/macro-values", h.handleMacroValues)
 	mux.HandleFunc("/api/new-window", h.handleNewWindow)
 	mux.HandleFunc("/api/browse", h.handleBrowse)
+	mux.HandleFunc("/api/drives", h.handleDrives)
 	mux.HandleFunc("/api/dirs", h.handleDirs)
 	mux.HandleFunc("/api/pick-dir", h.handlePickDir)
 	mux.HandleFunc("/api/root", h.handleRoot)

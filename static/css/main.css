@@ -1071,6 +1071,7 @@ body.frameless #tree-tab-actions,body.frameless #tree-toolbar{display:none}
 #fb-path-row{display:flex;gap:2px;padding:5px 8px;border-bottom:1px solid #2a2a2a;align-items:center;min-width:0}
 #fb-back,#fb-fwd,#fb-up{padding:2px 5px;font-size:12px;flex-shrink:0}
 #fb-back:disabled,#fb-fwd:disabled,#fb-up:disabled{opacity:.3;cursor:default;pointer-events:none}
+#fb-ok:disabled{opacity:.4;cursor:default;pointer-events:none}
 #fb-breadcrumb{flex:1;display:flex;align-items:center;gap:0;overflow-x:auto;white-space:nowrap;min-width:0;scrollbar-width:none}
 #fb-breadcrumb::-webkit-scrollbar{display:none}
 #fb-path-edit{padding:2px 5px;font-size:11px;flex-shrink:0;opacity:.5}

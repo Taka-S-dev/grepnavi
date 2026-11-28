@@ -612,6 +612,13 @@ func (h *Handler) handleBrowse(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// --- /api/drives ---
+
+// handleDrives はルート選択でドライブのルートより上に出す「PC」の段の中身を返す。
+func (h *Handler) handleDrives(w http.ResponseWriter, r *http.Request) {
+	jsonOK(w, map[string]any{"drives": listDrives()})
+}
+
 // --- /api/pick-dir ---
 
 func (h *Handler) handlePickDir(w http.ResponseWriter, r *http.Request) {
